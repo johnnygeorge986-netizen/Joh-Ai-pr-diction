@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil utilisateur prive pour Joh AI PREDICTOR",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "preferredTheme": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "preferredTheme", "createdAt", "updatedAt"]
+    },
+    "CustomLeague": {
+      "title": "CustomLeague",
+      "description": "Championnat personnalise ajoute par l utilisateur",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leagueId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 60 },
+        "code": { "type": "string", "maxLength": 12 },
+        "avgGoals": { "type": "number" },
+        "homeAdvantage": { "type": "number" },
+        "tier": { "type": "string", "enum": ["top", "continental", "international", "custom"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "leagueId", "name", "country", "code", "avgGoals", "homeAdvantage", "tier", "createdAt"]
+    },
+    "SavedPrediction": {
+      "title": "SavedPrediction",
+      "description": "Prediction de score exact sauvegardee et horodatee",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "maxLength": 96, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leagueId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "homeTeam": { "type": "string", "maxLength": 80 },
+        "awayTeam": { "type": "string", "maxLength": 80 },
+        "matchDate": { "type": "string", "maxLength": 32 },
+        "primaryScore": { "type": "string", "maxLength": 12 },
+        "lambdaHome": { "type": "number" },
+        "lambdaAway": { "type": "number" },
+        "probHome": { "type": "number" },
+        "probDraw": { "type": "number" },
+        "probAway": { "type": "number" },
+        "probOver25": { "type": "number" },
+        "probBtts": { "type": "number" },
+        "confidence": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "matchId", "leagueId", "homeTeam", "awayTeam", "matchDate",
+        "primaryScore", "lambdaHome", "lambdaAway", "probHome", "probDraw",
+        "probAway", "probOver25", "probBtts", "confidence", "createdAt"
+      ]
+    },
+    "MatchResult": {
+      "title": "MatchResult",
+      "description": "Resultat reel enregistre pour evaluation et backtesting",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "maxLength": 96, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leagueId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "homeTeam": { "type": "string", "maxLength": 80 },
+        "awayTeam": { "type": "string", "maxLength": 80 },
+        "matchDate": { "type": "string", "maxLength": 32 },
+        "homeGoals": { "type": "number" },
+        "awayGoals": { "type": "number" },
+        "homeXg": { "type": "number" },
+        "awayXg": { "type": "number" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "matchId", "leagueId", "homeTeam", "awayTeam", "matchDate",
+        "homeGoals", "awayGoals", "homeXg", "awayXg", "verified", "createdAt"
+      ]
+    },
+    "ModelCalibration": {
+      "title": "ModelCalibration",
+      "description": "Parametres appris du moteur predictif apres backtesting",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "homeAdvantage": { "type": "number" },
+        "dixonColesRho": { "type": "number" },
+        "xgWeight": { "type": "number" },
+        "eloWeight": { "type": "number" },
+        "recencyDecay": { "type": "number" },
+        "injurySensitivity": { "type": "number" },
+        "brierScore": { "type": "number" },
+        "logLoss": { "type": "number" },
+        "sampleSize": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "homeAdvantage", "dixonColesRho", "xgWeight", "eloWeight",
+        "recencyDecay", "injurySensitivity", "brierScore", "logLoss", "sampleSize", "createdAt"
+      ]
+    },
+    "VerifiedReport": {
+      "title": "VerifiedReport",
+      "description": "Rapport d analyse web verifie avec blessures et sources",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "maxLength": 96, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "injuriesNote": { "type": "string", "maxLength": 2000 },
+        "sourceCount": { "type": "number" },
+        "verifiedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "matchId", "summary", "injuriesNote", "sourceCount", "verifiedAt", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil utilisateur isole par proprietaire"
+    },
+    "/users/{userId}/customLeagues/{leagueId}": {
+      "schema": { "$ref": "#/entities/CustomLeague" },
+      "description": "Championnats personnalises de l utilisateur"
+    },
+    "/users/{userId}/predictions/{predictionId}": {
+      "schema": { "$ref": "#/entities/SavedPrediction" },
+      "description": "Predictions sauvegardees pour suivi et comparaison"
+    },
+    "/users/{userId}/matchResults/{resultId}": {
+      "schema": { "$ref": "#/entities/MatchResult" },
+      "description": "Resultats reels enregistres par l utilisateur"
+    },
+    "/users/{userId}/calibrations/{calibrationId}": {
+      "schema": { "$ref": "#/entities/ModelCalibration" },
+      "description": "Versions de calibration du modele statistique"
+    },
+    "/users/{userId}/verifiedReports/{reportId}": {
+      "schema": { "$ref": "#/entities/VerifiedReport" },
+      "description": "Rapports d analyse et blessures verifies en direct"
+    }
+  }
+}

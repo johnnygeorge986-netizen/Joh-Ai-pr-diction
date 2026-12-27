@@ -1,0 +1,6 @@
+{
+  "name": "Joh AI PREDICTOR",
+  "description": "Moteur professionnel de prédiction de scores de football combinant Poisson, Dixon-Coles, xG/xGA, simulation Monte-Carlo, impact réel des blessures et backtesting sans fuite de données.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
