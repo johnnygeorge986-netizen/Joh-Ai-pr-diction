@@ -16,6 +16,7 @@ interface DiscoveredFixture {
   date: string;
   kickoff: string;
   venue: string;
+  fixture?: MatchFixture;
 }
 
 function buildQuickWindow(gf: number, ga: number, xgf: number, xga: number, n: number): WindowStats {
@@ -57,14 +58,20 @@ export const AddMatchModal: React.FC<Props> = ({
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [kickoff, setKickoff] = useState('20:45');
   const [venue, setVenue] = useState('');
-  const [homeXg, setHomeXg] = useState('1.65');
-  const [awayXg, setAwayXg] = useState('1.25');
-  const [homeElo, setHomeElo] = useState('1780');
-  const [awayElo, setAwayElo] = useState('1720');
+  const [homeXg] = useState('1.55');
+  const [awayXg] = useState('1.25');
+  const [homeElo] = useState('1760');
+  const [awayElo] = useState('1720');
   const [discovering, setDiscovering] = useState(false);
   const [discovered, setDiscovered] = useState<DiscoveredFixture[]>([]);
   const [discoverError, setDiscoverError] = useState('');
   const [formError, setFormError] = useState('');
+
+  React.useEffect(() => {
+    if (open && defaultLeagueId && defaultLeagueId !== 'all') {
+      setLeagueId(defaultLeagueId);
+    }
+  }, [open, defaultLeagueId]);
 
   if (!open) return null;
 
@@ -99,6 +106,13 @@ export const AddMatchModal: React.FC<Props> = ({
   };
 
   const applyDiscovered = (f: DiscoveredFixture) => {
+    if (f.fixture) {
+      onAddMatch(f.fixture);
+      setDiscovered([]);
+      setDiscoverError('');
+      onClose();
+      return;
+    }
     setHomeTeam(f.homeTeam);
     setAwayTeam(f.awayTeam);
     setDate(f.date);
@@ -282,14 +296,22 @@ export const AddMatchModal: React.FC<Props> = ({
                   key={`${f.homeTeam}-${f.awayTeam}-${i}`}
                   type="button"
                   onClick={() => applyDiscovered(f)}
-                  className="flex w-full items-center justify-between rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-left text-xs hover:border-emerald-600 transition-colors cursor-pointer"
+                  className="flex w-full items-center justify-between gap-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-left text-xs hover:border-emerald-600 transition-colors cursor-pointer"
                 >
-                  <span className="font-medium text-slate-900 dark:text-slate-100">
-                    {f.homeTeam} – {f.awayTeam}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-500">
-                    {f.date} · {f.kickoff}
-                  </span>
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {f.homeTeam} – {f.awayTeam}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">{f.venue}</div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                      {f.date} · {f.kickoff}
+                    </div>
+                    <div className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                      {f.fixture ? 'Ajouter →' : 'Sélectionner'}
+                    </div>
+                  </div>
                 </button>
               ))}
             </div>
@@ -362,59 +384,6 @@ export const AddMatchModal: React.FC<Props> = ({
                 onChange={(e) => setVenue(e.target.value)}
                 placeholder="Stade"
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <label htmlFor="m-hxg" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                xG Dom.
-              </label>
-              <input
-                id="m-hxg"
-                type="number"
-                step="0.05"
-                value={homeXg}
-                onChange={(e) => setHomeXg(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="m-axg" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                xG Ext.
-              </label>
-              <input
-                id="m-axg"
-                type="number"
-                step="0.05"
-                value={awayXg}
-                onChange={(e) => setAwayXg(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="m-helo" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Elo Dom.
-              </label>
-              <input
-                id="m-helo"
-                type="number"
-                value={homeElo}
-                onChange={(e) => setHomeElo(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="m-aelo" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Elo Ext.
-              </label>
-              <input
-                id="m-aelo"
-                type="number"
-                value={awayElo}
-                onChange={(e) => setAwayElo(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>

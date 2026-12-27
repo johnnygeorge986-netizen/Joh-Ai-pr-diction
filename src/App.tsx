@@ -10,6 +10,7 @@ import {
   Menu,
   Moon,
   Plus,
+  RefreshCw,
   Search,
   ShieldAlert,
   Sun,
@@ -44,6 +45,7 @@ import {
   saveVerifiedReportToCloud,
   syncUserProfile,
 } from './lib/firestoreStore';
+import { mergeUpcomingFixtures } from './lib/liveFixtures';
 import { AddLeagueModal } from './components/AddLeagueModal';
 import { AddMatchModal } from './components/AddMatchModal';
 import { InjuriesTrackerView } from './components/InjuriesTrackerView';
@@ -56,7 +58,8 @@ type ViewKey = 'dashboard' | 'matches' | 'injuries' | 'history';
 
 const STADIUM_BANNER = '/src/assets/images/stadium_pitch_banner_1798320129773.jpg';
 const STORAGE_KEY_CUSTOM_LEAGUES = 'johai_custom_leagues_v1';
-const STORAGE_KEY_FIXTURES = 'johai_fixtures_v2';
+const STORAGE_KEY_FIXTURES = 'johai_fixtures_v3';
+const STORAGE_KEY_FIXTURES_SYNC = 'johai_fixtures_sync_v1';
 const STORAGE_KEY_RECORDS = 'johai_records_v1';
 const STORAGE_KEY_WEIGHTS = 'johai_weights_v1';
 const STORAGE_KEY_SAVED = 'johai_saved_preds_v1';
@@ -108,10 +111,60 @@ export default function App() {
   const [savedMatchIds, setSavedMatchIds] = useState<string[]>(() =>
     readStorage<string[]>(STORAGE_KEY_SAVED, [])
   );
+  const [refreshingMatches, setRefreshingMatches] = useState(false);
+  const [lastMatchesSyncAt, setLastMatchesSyncAt] = useState<string | null>(() =>
+    readStorage<string | null>(STORAGE_KEY_FIXTURES_SYNC, null)
+  );
 
   const notify = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg((curr) => (curr === msg ? null : curr)), 3500);
+  };
+
+  const refreshUpcomingMatches = async (leagueScope: string = 'all', manual = false) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (manual) notify('Mode hors ligne — calendrier en cache affiché.');
+      return;
+    }
+    setRefreshingMatches(true);
+    try {
+      const qs = new URLSearchParams({
+        leagueId: leagueScope || 'all',
+        ...(manual ? { refresh: '1' } : {}),
+      });
+      const res = await fetch(`/api/matches/upcoming?${qs.toString()}`);
+      if (!res.ok) throw new Error('HTTP error');
+      const data = (await res.json()) as {
+        fixtures?: MatchFixture[];
+        refreshedLeagueIds?: string[];
+        updatedAt?: string;
+      };
+      const incoming = Array.isArray(data.fixtures) ? data.fixtures : [];
+      if (incoming.length > 0) {
+        setFixtures((prev) =>
+          mergeUpcomingFixtures(
+            prev,
+            incoming,
+            BASELINE_FIXTURES,
+            Array.isArray(data.refreshedLeagueIds) ? data.refreshedLeagueIds : undefined
+          )
+        );
+        const stamp = data.updatedAt || new Date().toISOString();
+        setLastMatchesSyncAt(stamp);
+        localStorage.setItem(STORAGE_KEY_FIXTURES_SYNC, JSON.stringify(stamp));
+        if (manual) {
+          notify(`${incoming.length} prochains matchs réels actualisés.`);
+        }
+      } else if (manual) {
+        notify('Aucun nouveau match à venir disponible pour ce championnat.');
+      }
+    } catch {
+      if (manual) {
+        notify("Impossible d'actualiser les prochains matchs pour le moment.");
+      }
+    } finally {
+      setRefreshingMatches(false);
+    }
   };
 
   // Sync dark class on documentElement
@@ -143,6 +196,12 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY_SAVED, JSON.stringify(savedMatchIds));
   }, [savedMatchIds]);
+
+  // Automatically refresh real upcoming fixtures when online on app startup
+  useEffect(() => {
+    refreshUpcomingMatches('all', false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Firebase Auth & connection probe
   useEffect(() => {
@@ -719,18 +778,40 @@ export default function App() {
 
               {/* Fixtures & Predictions Table */}
               <section className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26]">
-                <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                       {view === 'dashboard' ? 'Prochaines rencontres & scores probables' : 'Calendrier complet des matchs'}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Scores exacts probables basés sur la forme récente 2025/2026, les effectifs actualisés et les absences.
+                      Scores exacts probables basés sur le classement, la forme récente et les absences.
+                      {lastMatchesSyncAt && (
+                        <>
+                          {' '}· Actualisé à{' '}
+                          <span className="font-mono tabular-nums">
+                            {new Date(lastMatchesSyncAt).toLocaleTimeString('fr-FR', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
-                  <span className="font-mono text-xs text-slate-500 tabular-nums">
-                    {filteredFixtures.length} match(s)
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => refreshUpcomingMatches(selectedLeagueId, true)}
+                      disabled={refreshingMatches}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingMatches ? 'animate-spin' : ''}`} />
+                      <span>{refreshingMatches ? 'Actualisation...' : 'Actualiser les matchs'}</span>
+                    </button>
+                    <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                      {filteredFixtures.length} match(s)
+                    </span>
+                  </div>
                 </div>
 
                 {filteredFixtures.length === 0 ? (
@@ -742,13 +823,24 @@ export default function App() {
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                       Recherchez les prochains matchs réels de ce championnat ou ajoutez une rencontre manuellement.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setShowAddMatch(true)}
-                      className="mt-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-xs font-medium text-white cursor-pointer"
-                    >
-                      Ajouter ou chercher un match
-                    </button>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => refreshUpcomingMatches(selectedLeagueId, true)}
+                        disabled={refreshingMatches}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshingMatches ? 'animate-spin' : ''}`} />
+                        <span>Actualiser ce championnat</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddMatch(true)}
+                        className="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-xs font-medium text-white cursor-pointer"
+                      >
+                        Ajouter ou chercher un match
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
