@@ -458,21 +458,21 @@ export function predictMatch(
   // 7. Contextual factors: Fatigue, Rest, Travel, Stakes, Tactics, Coach, Weather
   const explanations: PredictionExplanationItem[] = [];
 
-  // xG / Elo base driver
-  const xgDiff = match.home.last10.xgFor - match.home.last10.xgAgainst - (match.away.last10.xgFor - match.away.last10.xgAgainst);
+  // Offense/defense strength driver (plain football language)
+  const attackDefDiff = match.home.last10.xgFor - match.home.last10.xgAgainst - (match.away.last10.xgFor - match.away.last10.xgAgainst);
   explanations.push({
-    factor: 'Differentiel xG / xGA (10 matchs)',
-    impact: xgDiff > 0.15 ? 'home' : xgDiff < -0.15 ? 'away' : 'neutral',
-    magnitude: `${xgDiff >= 0 ? '+' : ''}${xgDiff.toFixed(2)} xG/m`,
-    detail: `${match.home.shortName} génère ${match.home.last10.xgFor.toFixed(2)} xG (contre ${match.home.last10.xgAgainst.toFixed(2)} xGA), face à ${match.away.shortName} à ${match.away.last10.xgFor.toFixed(2)} xG (${match.away.last10.xgAgainst.toFixed(2)} xGA).`,
+    factor: 'Dynamique offensive & solidité défensive',
+    impact: attackDefDiff > 0.15 ? 'home' : attackDefDiff < -0.15 ? 'away' : 'neutral',
+    magnitude: attackDefDiff > 0.15 ? `Avantage ${match.home.shortName}` : attackDefDiff < -0.15 ? `Avantage ${match.away.shortName}` : 'Équilibré',
+    detail: `Sur les 10 derniers matchs, ${match.home.name} tourne à ${match.home.last10.goalsFor.toFixed(1)} but(s) marqué(s) pour ${match.home.last10.goalsAgainst.toFixed(1)} encaissé(s), contre ${match.away.last10.goalsFor.toFixed(1)} marqué(s) et ${match.away.last10.goalsAgainst.toFixed(1)} encaissé(s) pour ${match.away.name}.`,
   });
 
-  if (Math.abs(match.home.elo - match.away.elo) >= 25) {
+  if (Math.abs(match.home.elo - match.away.elo) >= 35) {
     explanations.push({
-      factor: 'Force intrinsèque (Elo ajusté)',
+      factor: 'Niveau global des deux équipes',
       impact: match.home.elo > match.away.elo ? 'home' : 'away',
-      magnitude: `${match.home.elo - match.away.elo >= 0 ? '+' : ''}${match.home.elo - match.away.elo} pts`,
-      detail: `Écart d'évaluation globale intégrant la qualité des adversaires affrontés (${match.home.elo} vs ${match.away.elo}).`,
+      magnitude: match.home.elo > match.away.elo ? `${match.home.shortName} supérieur` : `${match.away.shortName} supérieur`,
+      detail: `${match.home.elo > match.away.elo ? match.home.name : match.away.name} présente des résultats plus réguliers sur la période récente face à des adversaires de haut niveau.`,
     });
   }
 
@@ -481,11 +481,17 @@ export function predictMatch(
     (awayAbsenceImpact.attackLossXg + awayAbsenceImpact.defensePenaltyXga) -
     (homeAbsenceImpact.attackLossXg + homeAbsenceImpact.defensePenaltyXga);
   if (homeAbsenceImpact.activeAbsenceCount > 0 || awayAbsenceImpact.activeAbsenceCount > 0) {
+    const impactedTeam =
+      netInjuryEdge > 0.08
+        ? `${match.away.name} est davantage pénalisé`
+        : netInjuryEdge < -0.08
+          ? `${match.home.name} est davantage pénalisé`
+          : 'Impact comparable des deux côtés';
     explanations.push({
-      factor: 'Impact réel des absences & blessures',
+      factor: 'Poids des absences & blessures',
       impact: netInjuryEdge > 0.08 ? 'home' : netInjuryEdge < -0.08 ? 'away' : 'neutral',
-      magnitude: `${netInjuryEdge >= 0 ? '+' : ''}${netInjuryEdge.toFixed(2)} xG net`,
-      detail: `Impact estimé : ${match.home.shortName} (-${homeAbsenceImpact.attackLossXg.toFixed(2)} xG off / +${homeAbsenceImpact.defensePenaltyXga.toFixed(2)} xGA déf), ${match.away.shortName} (-${awayAbsenceImpact.attackLossXg.toFixed(2)} xG off / +${awayAbsenceImpact.defensePenaltyXga.toFixed(2)} xGA déf).`,
+      magnitude: impactedTeam,
+      detail: `${homeAbsenceImpact.activeAbsenceCount} absence(s) prise(s) en compte pour ${match.home.name} et ${awayAbsenceImpact.activeAbsenceCount} pour ${match.away.name}, en tenant compte de la qualité du banc.`,
     });
   }
 
@@ -652,7 +658,7 @@ export function predictMatch(
         ? `${match.away.name} présente un léger avantage (${(markets.probAway * 100).toFixed(1)}%)`
         : `La rencontre s'annonce très équilibrée (${(markets.probHome * 100).toFixed(1)}% / ${(markets.probDraw * 100).toFixed(1)}% / ${(markets.probAway * 100).toFixed(1)}%)`;
 
-  const narrativeSummary = `${favLabel}, avec une espérance de buts modélisée de ${lambdaHome.toFixed(2)} pour ${match.home.shortName} contre ${lambdaAway.toFixed(2)} pour ${match.away.shortName}. Le score exact le plus probable est ${primaryScore.label} (${(primaryScore.probability * 100).toFixed(1)}%), suivi de ${alternatives.map((s) => `${s.label} (${(s.probability * 100).toFixed(1)}%)`).join(', ')}. L'aléa sportif reste majeur : aucune probabilité ne constitue une certitude.`;
+  const narrativeSummary = `${favLabel}, avec environ ${lambdaHome.toFixed(1)} but(s) attendu(s) pour ${match.home.name} contre ${lambdaAway.toFixed(1)} pour ${match.away.name}. Le score exact le plus probable est ${primaryScore.label} (${(primaryScore.probability * 100).toFixed(1)}%), suivi de ${alternatives.map((s) => `${s.label} (${(s.probability * 100).toFixed(1)}%)`).join(', ')}. Le football reste imprévisible : aucune prédiction n'est une certitude.`;
 
   return {
     matchId: match.id,

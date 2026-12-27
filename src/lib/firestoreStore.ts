@@ -1,11 +1,13 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   deleteDoc,
 } from 'firebase/firestore';
@@ -33,15 +35,27 @@ export async function syncUserProfile(
 ) {
   const path = `users/${uid}`;
   try {
-    const payload: Record<string, unknown> = {
-      ownerId: uid,
-      displayName: clampStr(displayName || 'Analyste', 80),
-      preferredTheme,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (email) payload.email = clampStr(email, 160);
-    await setDoc(doc(db, 'users', uid), payload, { merge: false });
+    const ref = doc(db, 'users', uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        displayName: clampStr(displayName || 'Analyste', 80),
+        preferredTheme,
+        updatedAt: serverTimestamp(),
+      };
+      if (email) updatePayload.email = clampStr(email, 160);
+      await updateDoc(ref, updatePayload);
+    } else {
+      const payload: Record<string, unknown> = {
+        ownerId: uid,
+        displayName: clampStr(displayName || 'Analyste', 80),
+        preferredTheme,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (email) payload.email = clampStr(email, 160);
+      await setDoc(ref, payload);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

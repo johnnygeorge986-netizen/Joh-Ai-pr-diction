@@ -3,7 +3,6 @@ import {
   Activity,
   ArrowRight,
   BarChart3,
-  BookOpen,
   Calendar,
   LayoutDashboard,
   LogIn,
@@ -39,7 +38,6 @@ import {
   deleteMatchResultFromCloud,
   loadCustomLeaguesFromCloud,
   loadMatchResultsFromCloud,
-  saveCalibrationToCloud,
   saveCustomLeagueToCloud,
   saveMatchResultToCloud,
   savePredictionToCloud,
@@ -48,18 +46,17 @@ import {
 } from './lib/firestoreStore';
 import { AddLeagueModal } from './components/AddLeagueModal';
 import { AddMatchModal } from './components/AddMatchModal';
-import { BacktestView } from './components/BacktestView';
 import { InjuriesTrackerView } from './components/InjuriesTrackerView';
 import { MatchDetailView } from './components/MatchDetailView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { SourcesArchitectureView } from './components/SourcesArchitectureView';
+import { ResultsHistoryView } from './components/ResultsHistoryView';
 
-type ViewKey = 'dashboard' | 'matches' | 'injuries' | 'backtest' | 'methodology';
+type ViewKey = 'dashboard' | 'matches' | 'injuries' | 'history';
 
 const STADIUM_BANNER = '/src/assets/images/stadium_pitch_banner_1798320129773.jpg';
 const STORAGE_KEY_CUSTOM_LEAGUES = 'johai_custom_leagues_v1';
-const STORAGE_KEY_FIXTURES = 'johai_fixtures_v1';
+const STORAGE_KEY_FIXTURES = 'johai_fixtures_v2';
 const STORAGE_KEY_RECORDS = 'johai_records_v1';
 const STORAGE_KEY_WEIGHTS = 'johai_weights_v1';
 const STORAGE_KEY_SAVED = 'johai_saved_preds_v1';
@@ -105,7 +102,7 @@ export default function App() {
   const [historicalRecords, setHistoricalRecords] = useState<HistoricalMatchRecord[]>(() =>
     readStorage<HistoricalMatchRecord[]>(STORAGE_KEY_RECORDS, BASELINE_HISTORICAL_RECORDS)
   );
-  const [weights, setWeights] = useState<ModelWeights>(() =>
+  const [weights] = useState<ModelWeights>(() =>
     readStorage<ModelWeights>(STORAGE_KEY_WEIGHTS, DEFAULT_MODEL_WEIGHTS)
   );
   const [savedMatchIds, setSavedMatchIds] = useState<string[]>(() =>
@@ -312,23 +309,6 @@ export default function App() {
     }
   };
 
-  const handleUpdateWeights = async (
-    next: ModelWeights,
-    metrics?: { brierScore: number; logLoss: number; sampleSize: number }
-  ) => {
-    setWeights(next);
-    if (metrics) {
-      notify(`Modèle recalibré (Brier ${metrics.brierScore.toFixed(3)}).`);
-      if (user) {
-        try {
-          await saveCalibrationToCloud(user.uid, next, metrics);
-        } catch {
-          // local cache preserved
-        }
-      }
-    }
-  };
-
   const handleAuthAction = async () => {
     if (user) {
       await logOut();
@@ -344,11 +324,10 @@ export default function App() {
   };
 
   const navItems: Array<{ key: ViewKey; label: string; icon: React.ReactNode }> = [
-    { key: 'dashboard', label: 'Tableau de bord', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { key: 'matches', label: 'Matchs & Calendrier', icon: <Calendar className="w-4 h-4" /> },
-    { key: 'injuries', label: 'Blessures & Joueurs', icon: <ShieldAlert className="w-4 h-4" /> },
-    { key: 'backtest', label: 'Backtesting & IA', icon: <BarChart3 className="w-4 h-4" /> },
-    { key: 'methodology', label: 'Sources & Modèle', icon: <BookOpen className="w-4 h-4" /> },
+    { key: 'dashboard', label: 'Prédictions', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { key: 'matches', label: 'Calendrier', icon: <Calendar className="w-4 h-4" /> },
+    { key: 'injuries', label: 'Effectifs & Blessures', icon: <ShieldAlert className="w-4 h-4" /> },
+    { key: 'history', label: 'Historique & Résultats', icon: <BarChart3 className="w-4 h-4" /> },
   ];
 
   const openView = (next: ViewKey) => {
@@ -359,7 +338,7 @@ export default function App() {
 
   const breadcrumbLabel = selectedMatch
     ? `${selectedMatch.home.name} – ${selectedMatch.away.name}`
-    : navItems.find((n) => n.key === view)?.label || 'Tableau de bord';
+    : navItems.find((n) => n.key === view)?.label || 'Prédictions';
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] dark:bg-[#0B111B] text-slate-900 dark:text-slate-100 flex">
@@ -621,12 +600,12 @@ export default function App() {
                     </p>
                   </div>
                   <div className="bg-white dark:bg-[#121A26] p-4 sm:p-5">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Brier Score</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Plus / Moins 2,5</p>
                     <p className="mt-1 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-slate-900 dark:text-white">
-                      {backtestSummary.brierScore.toFixed(3)}
+                      {(backtestSummary.over25Rate * 100).toFixed(1)}%
                     </p>
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                      O/U 2,5 : {(backtestSummary.over25Rate * 100).toFixed(1)}%
+                      BTTS : {(backtestSummary.bttsRate * 100).toFixed(1)}%
                     </p>
                   </div>
                 </section>
@@ -746,7 +725,7 @@ export default function App() {
                       {view === 'dashboard' ? 'Prochaines rencontres & scores probables' : 'Calendrier complet des matchs'}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Probabilités cohérentes issues de l’ensemble Poisson · Dixon-Coles · xG/xGA · Elo · Blessures · Monte-Carlo.
+                      Scores exacts probables basés sur la forme récente 2025/2026, les effectifs actualisés et les absences.
                     </p>
                   </div>
                   <span className="font-mono text-xs text-slate-500 tabular-nums">
@@ -781,9 +760,8 @@ export default function App() {
                           <th className="py-3 px-3 text-center font-medium">Score principal</th>
                           <th className="py-3 px-3 text-center font-medium">Alternatives (Top 3)</th>
                           <th className="py-3 px-3 text-right font-medium">1 · N · 2</th>
-                          <th className="py-3 px-3 text-right font-medium">xG attendus</th>
                           <th className="py-3 px-3 text-right font-medium">+2,5 / BTTS</th>
-                          <th className="py-3 px-5 text-right font-medium">Analyse</th>
+                          <th className="py-3 px-5 text-right font-medium">Fiche</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -806,7 +784,7 @@ export default function App() {
                                 <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                                   {lg?.name ?? match.leagueId}
                                   {absCount > 0 && ` · ${absCount} absence(s)`}
-                                  {match.dataOrigin === 'live_verified' ? ' · Vérifié' : ''}
+                                  {match.dataOrigin === 'live_verified' ? ' · Mis à jour 2026' : ''}
                                 </div>
                               </td>
                               <td className="py-3.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
@@ -827,9 +805,6 @@ export default function App() {
                               <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-slate-800 dark:text-slate-200">
                                 {(pred.probHome * 100).toFixed(0)}% / {(pred.probDraw * 100).toFixed(0)}% /{' '}
                                 {(pred.probAway * 100).toFixed(0)}%
-                              </td>
-                              <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300">
-                                {pred.lambdaHome.toFixed(2)} – {pred.lambdaAway.toFixed(2)}
                               </td>
                               <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-400">
                                 {(pred.over25 * 100).toFixed(0)}% / {(pred.bttsYes * 100).toFixed(0)}%
@@ -863,24 +838,21 @@ export default function App() {
               leagues={leagues}
               onSelectMatch={(id) => setSelectedMatchId(id)}
             />
-          ) : view === 'backtest' ? (
-            <BacktestView
+          ) : (
+            <ResultsHistoryView
               records={historicalRecords}
               leagues={leagues}
               weights={weights}
-              onUpdateWeights={handleUpdateWeights}
               onAddResult={handleAddResult}
               onDeleteResult={handleDeleteResult}
             />
-          ) : (
-            <SourcesArchitectureView />
           )}
 
           {/* Honest Analytical Disclaimer Footer */}
           <footer className="mt-10 pt-5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-            <span>Joh AI PREDICTOR · Analyse statistique probabiliste du football</span>
+            <span>Joh AI PREDICTOR · Prédictions football 2025–2026</span>
             <span>
-              Les prédictions reflètent des probabilités calculées et ne constituent jamais une certitude.
+              Les prédictions indiquent des probabilités et ne constituent jamais une certitude.
             </span>
           </footer>
         </main>

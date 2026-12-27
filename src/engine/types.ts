@@ -36,6 +36,23 @@ export interface PlayerAbsence {
   sourceUrl?: string;
 }
 
+export interface PlayerTransfer {
+  name: string;
+  club: string;
+  period: string;
+  type: 'sold' | 'loan' | 'free' | 'arrival';
+  confirmed: boolean;
+}
+
+export interface RecentMatchResult {
+  date: string;
+  opponent: string;
+  score: string;
+  result: 'V' | 'N' | 'D';
+  competition: string;
+  venue: 'Dom.' | 'Ext.';
+}
+
 export interface WindowStats {
   matches: number;
   goalsFor: number;
@@ -82,6 +99,9 @@ export interface TeamProfile {
   formSequence: ('W' | 'D' | 'L')[];
   absences: PlayerAbsence[];
   probableXI: string[];
+  departures?: PlayerTransfer[];
+  arrivals?: PlayerTransfer[];
+  recentResults?: RecentMatchResult[];
 }
 
 export interface MatchContextFactors {
@@ -245,6 +265,7 @@ export interface GroundedSource {
 export interface LiveGroundedReport {
   summary: string;
   injuriesSummary: string;
+  transfersSummary?: string;
   tacticalSummary: string;
   weatherSummary: string;
   formSummary: string;

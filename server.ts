@@ -162,22 +162,48 @@ app.post('/api/gemini/analyze-match', async (req: Request, res: Response) => {
   }
 
   try {
-    const prompt = `Recherche les informations réelles et récentes disponibles pour le match de football suivant :
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const prompt = `Aujourd'hui nous sommes le ${todayIso}. Recherche sur le web les informations RÉELLES et les plus récentes (saisons 2025-2026 et 2026-2027) pour le match suivant :
 Match : ${homeTeam} vs ${awayTeam} (${leagueName})
 Date cible : ${matchDate}
 
-RÈGLE ABSOLUE : N'invente JAMAIS une blessure, une statistique ou une composition. Si une information n'est pas confirmée par les sources récentes, indique explicitement "Donnée non confirmée" ou une liste vide.
+VÉRIFIE IMPÉRATIVEMENT :
+1. L'entraîneur ACTUEL de chaque club en ${todayIso.slice(0, 4)}.
+2. Les joueurs CLÉS qui ont QUITTÉ / été VENDUS / prêtés par chaque club en 2025 ou 2026 (pour ne JAMAIS afficher un joueur parti comme blessé ou titulaire !).
+3. Les principales recrues actuelles de chaque club en 2025-2026.
+4. Les blessés / suspendus / incertains ACTUELS (uniquement des joueurs encore sous contrat au club !).
+5. Les 3 à 5 derniers matchs réels joués en 2025/2026 par chaque équipe et leurs dernières confrontations directes (2025/2026).
+
+RÈGLE ABSOLUE : N'invente JAMAIS un transfert, une blessure ou un score. Si une donnée n'est pas confirmée par les sources récentes, laisse la liste vide ou indique "Non confirmé".
 
 Réponds en JSON strict (entouré de \`\`\`json ... \`\`\`) avec exactement cette structure :
 {
-  "summary": "Synthèse analytique factuelle en français (3 phrases max)",
-  "injuriesSummary": "État des blessures/suspensions connues des deux équipes avec niveau de certitude en français",
-  "formSummary": "Forme récente vérifiée (résultats récents des 2 équipes) en français",
-  "tacticalSummary": "Contexte tactique, entraîneurs actuels et enjeux en français",
+  "summary": "Synthèse claire et directe du pronostic en français (2-3 phrases max, sans jargon mathématique)",
+  "injuriesSummary": "État actuel des blessures/suspensions vérifiées en français",
+  "transfersSummary": "Résumé des principaux départs, ventes et changements d'entraîneur 2025-2026 en français",
+  "formSummary": "Forme récente vérifiée sur les derniers matchs 2025-2026 en français",
+  "tacticalSummary": "Entraîneurs actuels, style de jeu et enjeux en français",
   "weatherSummary": "Météo ou lieu connu si disponible, sinon 'Non disponible'",
+  "homeCoach": "Nom de l'entraîneur actuel",
+  "awayCoach": "Nom de l'entraîneur actuel",
+  "homeDepartures": [
+    { "name": "Joueur parti", "club": "Nouveau club", "period": "2025/2026", "type": "sold|loan|free", "confirmed": true }
+  ],
+  "awayDepartures": [],
+  "homeArrivals": [
+    { "name": "Recrue", "club": "Ancien club", "period": "2025/2026", "type": "arrival", "confirmed": true }
+  ],
+  "awayArrivals": [],
+  "homeRecentResults": [
+    { "date": "YYYY-MM-DD", "opponent": "Adversaire", "score": "2-1", "result": "V|N|D", "competition": "Compétition", "venue": "Dom.|Ext." }
+  ],
+  "awayRecentResults": [],
+  "recentH2H": [
+    { "date": "YYYY-MM-DD", "score": "2-1", "venue": "Stade" }
+  ],
   "homeAbsences": [
     {
-      "name": "Nom joueur",
+      "name": "Nom joueur ENCORE au club",
       "position": "GK|DEF|MID|FWD",
       "status": "injured|suspended|doubtful|returning",
       "reason": "Motif court en français",
@@ -195,7 +221,7 @@ Réponds en JSON strict (entouré de \`\`\`json ... \`\`\`) avec exactement cett
       model: 'gemini-helium',
       input: prompt,
       system_instruction:
-        'Tu es un analyste de données football factuel et rigoureux. Tu utilises la recherche web pour vérifier les blessures, suspensions, compositions et formes récentes. Tu ne fabriques jamais aucune donnée.',
+        'Tu es un journaliste et analyste football factuel. Tu vérifies systématiquement les effectifs actuels 2025-2026, les joueurs vendus ou partis, les entraîneurs en place, les blessures récentes et les derniers scores réels via Google Search. Tu ne fabriques jamais aucune information et tu retires tout joueur qui a quitté le club.',
       tools: [{ type: 'google_search' }],
       generation_config: { thinking_level: 'low' },
       store: false,
@@ -206,14 +232,75 @@ Réponds en JSON strict (entouré de \`\`\`json ... \`\`\`) avec exactement cett
     const jsonPayload = extractJsonBlock<{
       summary?: string;
       injuriesSummary?: string;
+      transfersSummary?: string;
       formSummary?: string;
       tacticalSummary?: string;
       weatherSummary?: string;
+      homeCoach?: string;
+      awayCoach?: string;
+      homeDepartures?: Array<Record<string, unknown>>;
+      awayDepartures?: Array<Record<string, unknown>>;
+      homeArrivals?: Array<Record<string, unknown>>;
+      awayArrivals?: Array<Record<string, unknown>>;
+      homeRecentResults?: Array<Record<string, unknown>>;
+      awayRecentResults?: Array<Record<string, unknown>>;
+      recentH2H?: Array<Record<string, unknown>>;
       homeAbsences?: Array<Record<string, unknown>>;
       awayAbsences?: Array<Record<string, unknown>>;
     }>(text);
 
     const verifiedAt = new Date().toISOString();
+
+    const sanitizeTransfers = (arr: unknown, defaultType: 'sold' | 'arrival') => {
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .slice(0, 8)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && item.name))
+        .map((item) => {
+          const rawType = String(item.type ?? defaultType);
+          const type = ['sold', 'loan', 'free', 'arrival'].includes(rawType) ? rawType : defaultType;
+          return {
+            name: String(item.name).slice(0, 60),
+            club: String(item.club ?? 'Club non précisé').slice(0, 60),
+            period: String(item.period ?? '2025/2026').slice(0, 24),
+            type,
+            confirmed: Boolean(item.confirmed),
+          };
+        });
+    };
+
+    const sanitizeRecentResults = (arr: unknown) => {
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .slice(0, 5)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && item.opponent && item.score))
+        .map((item) => {
+          const rawRes = String(item.result ?? 'N').toUpperCase();
+          const result = ['V', 'N', 'D'].includes(rawRes) ? rawRes : 'N';
+          const rawVenue = String(item.venue ?? 'Dom.');
+          const venue = rawVenue.toLowerCase().startsWith('e') ? 'Ext.' : 'Dom.';
+          return {
+            date: String(item.date ?? '').slice(0, 16),
+            opponent: String(item.opponent).slice(0, 50),
+            score: String(item.score).slice(0, 12),
+            result,
+            competition: String(item.competition ?? leagueName).slice(0, 40),
+            venue,
+          };
+        });
+    };
+
+    const sanitizeH2H = (arr: unknown) => {
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .slice(0, 5)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && item.score))
+        .map((item) => ({
+          date: String(item.date ?? '').slice(0, 16),
+          score: String(item.score).slice(0, 12),
+          venue: String(item.venue ?? '').slice(0, 60),
+        }));
+    };
 
     const sanitizeAbsences = (arr: unknown, prefix: string) => {
       if (!Array.isArray(arr)) return [];
@@ -249,9 +336,20 @@ Réponds en JSON strict (entouré de \`\`\`json ... \`\`\`) avec exactement cett
       summary: jsonPayload?.summary || text.slice(0, 800) || 'Aucune synthèse disponible.',
       injuriesSummary:
         jsonPayload?.injuriesSummary || 'Aucune nouvelle blessure confirmée trouvée.',
+      transfersSummary:
+        jsonPayload?.transfersSummary || 'Aucun nouveau transfert majeur confirmé lors de cette vérification.',
       formSummary: jsonPayload?.formSummary || 'Forme récente non confirmée par les sources.',
       tacticalSummary: jsonPayload?.tacticalSummary || 'Notes tactiques non disponibles.',
       weatherSummary: jsonPayload?.weatherSummary || 'Non disponible',
+      homeCoach: typeof jsonPayload?.homeCoach === 'string' && jsonPayload.homeCoach.trim().length >= 3 ? jsonPayload.homeCoach.trim().slice(0, 60) : undefined,
+      awayCoach: typeof jsonPayload?.awayCoach === 'string' && jsonPayload.awayCoach.trim().length >= 3 ? jsonPayload.awayCoach.trim().slice(0, 60) : undefined,
+      homeDepartures: sanitizeTransfers(jsonPayload?.homeDepartures, 'sold'),
+      awayDepartures: sanitizeTransfers(jsonPayload?.awayDepartures, 'sold'),
+      homeArrivals: sanitizeTransfers(jsonPayload?.homeArrivals, 'arrival'),
+      awayArrivals: sanitizeTransfers(jsonPayload?.awayArrivals, 'arrival'),
+      homeRecentResults: sanitizeRecentResults(jsonPayload?.homeRecentResults),
+      awayRecentResults: sanitizeRecentResults(jsonPayload?.awayRecentResults),
+      recentH2H: sanitizeH2H(jsonPayload?.recentH2H),
       homeAbsences: sanitizeAbsences(jsonPayload?.homeAbsences, 'home'),
       awayAbsences: sanitizeAbsences(jsonPayload?.awayAbsences, 'away'),
       verifiedAt,

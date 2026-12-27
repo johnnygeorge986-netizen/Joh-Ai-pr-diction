@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   BookmarkCheck,
   ExternalLink,
   Globe,
@@ -8,16 +9,9 @@ import {
   Plus,
   ShieldAlert,
   Trash2,
+  UserMinus,
+  UserPlus,
 } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { predictMatch } from '../engine/mathEngine';
 import type {
   League,
@@ -26,8 +20,8 @@ import type {
   ModelWeights,
   PlayerAbsence,
   PlayerStatus,
+  PlayerTransfer,
 } from '../engine/types';
-import { ScoreMatrixHeatmap } from './ScoreMatrixHeatmap';
 
 const STADIUM_BANNER = '/src/assets/images/stadium_pitch_banner_1798320129773.jpg';
 
@@ -36,6 +30,13 @@ const STATUS_LABEL: Record<PlayerStatus, string> = {
   suspended: 'Suspendu',
   doubtful: 'Incertain',
   returning: 'Retour récent',
+};
+
+const TRANSFER_TYPE_LABEL: Record<PlayerTransfer['type'], string> = {
+  sold: 'Vendu',
+  loan: 'Prêté',
+  free: 'Départ',
+  arrival: 'Recrue',
 };
 
 interface Props {
@@ -48,6 +49,15 @@ interface Props {
   onUpdateMatch: (updated: MatchFixture) => void;
 }
 
+function normalizeName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\(.*?\)/g, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
 export const MatchDetailView: React.FC<Props> = ({
   match,
   league,
@@ -58,7 +68,7 @@ export const MatchDetailView: React.FC<Props> = ({
   onUpdateMatch,
 }) => {
   const [disabledAbsences, setDisabledAbsences] = useState<Set<string>>(new Set());
-  const [windowKey, setWindowKey] = useState<'last5' | 'last10' | 'last15'>('last10');
+  const [windowKey, setWindowKey] = useState<'last5' | 'last10' | 'last15'>('last5');
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState('');
   const [verifyNotice, setVerifyNotice] = useState('');
@@ -114,7 +124,7 @@ export const MatchDetailView: React.FC<Props> = ({
       benchReplacementRatio: 0.55,
       confirmed: true,
       lastVerified: new Date().toISOString().slice(0, 10),
-      sourceLabel: 'Saisie analyste',
+      sourceLabel: 'Saisie utilisateur',
     };
 
     const updated: MatchFixture = {
@@ -149,6 +159,24 @@ export const MatchDetailView: React.FC<Props> = ({
     onUpdateMatch(updated);
   };
 
+  const filterOutDeparted = (
+    absences: PlayerAbsence[],
+    probableXI: string[],
+    departures: PlayerTransfer[]
+  ) => {
+    const departedKeys = departures
+      .map((d) => normalizeName(d.name))
+      .filter((k) => k.length >= 3);
+    const isGone = (name: string) => {
+      const norm = normalizeName(name);
+      return departedKeys.some((dep) => norm.includes(dep) || dep.includes(norm));
+    };
+    return {
+      absences: absences.filter((a) => !isGone(a.name)),
+      probableXI: probableXI.filter((p) => !isGone(p)),
+    };
+  };
+
   const handleLiveVerify = async (forceRefresh = false) => {
     setVerifying(true);
     setVerifyError('');
@@ -167,17 +195,39 @@ export const MatchDetailView: React.FC<Props> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        setVerifyError(data.error || 'Vérification en direct indisponible.');
+        setVerifyError(data.error || 'Actualisation en direct indisponible.');
       } else {
         const liveReport: LiveGroundedReport = {
           summary: data.summary,
           injuriesSummary: data.injuriesSummary,
+          transfersSummary: data.transfersSummary,
           tacticalSummary: data.tacticalSummary,
           weatherSummary: data.weatherSummary,
           formSummary: data.formSummary,
           verifiedAt: data.verifiedAt,
           sources: Array.isArray(data.sources) ? data.sources : [],
         };
+
+        const homeDepartures: PlayerTransfer[] =
+          Array.isArray(data.homeDepartures) && data.homeDepartures.length > 0
+            ? data.homeDepartures
+            : match.home.departures ?? [];
+        const awayDepartures: PlayerTransfer[] =
+          Array.isArray(data.awayDepartures) && data.awayDepartures.length > 0
+            ? data.awayDepartures
+            : match.away.departures ?? [];
+
+        const rawHomeAbs =
+          Array.isArray(data.homeAbsences) && data.homeAbsences.length > 0
+            ? data.homeAbsences
+            : match.home.absences;
+        const rawAwayAbs =
+          Array.isArray(data.awayAbsences) && data.awayAbsences.length > 0
+            ? data.awayAbsences
+            : match.away.absences;
+
+        const cleanHome = filterOutDeparted(rawHomeAbs, match.home.probableXI, homeDepartures);
+        const cleanAway = filterOutDeparted(rawAwayAbs, match.away.probableXI, awayDepartures);
 
         const updated: MatchFixture = {
           ...match,
@@ -186,29 +236,49 @@ export const MatchDetailView: React.FC<Props> = ({
           liveReport,
           home: {
             ...match.home,
-            absences:
-              Array.isArray(data.homeAbsences) && data.homeAbsences.length > 0
-                ? data.homeAbsences
-                : match.home.absences,
+            coach: data.homeCoach || match.home.coach,
+            absences: cleanHome.absences,
+            probableXI: cleanHome.probableXI,
+            departures: homeDepartures,
+            arrivals:
+              Array.isArray(data.homeArrivals) && data.homeArrivals.length > 0
+                ? data.homeArrivals
+                : match.home.arrivals,
+            recentResults:
+              Array.isArray(data.homeRecentResults) && data.homeRecentResults.length > 0
+                ? data.homeRecentResults
+                : match.home.recentResults,
           },
           away: {
             ...match.away,
-            absences:
-              Array.isArray(data.awayAbsences) && data.awayAbsences.length > 0
-                ? data.awayAbsences
-                : match.away.absences,
+            coach: data.awayCoach || match.away.coach,
+            absences: cleanAway.absences,
+            probableXI: cleanAway.probableXI,
+            departures: awayDepartures,
+            arrivals:
+              Array.isArray(data.awayArrivals) && data.awayArrivals.length > 0
+                ? data.awayArrivals
+                : match.away.arrivals,
+            recentResults:
+              Array.isArray(data.awayRecentResults) && data.awayRecentResults.length > 0
+                ? data.awayRecentResults
+                : match.away.recentResults,
           },
+          h2h:
+            Array.isArray(data.recentH2H) && data.recentH2H.length > 0
+              ? { ...match.h2h, lastMeetings: data.recentH2H }
+              : match.h2h,
         };
         onUpdateMatch(updated);
         setDisabledAbsences(new Set());
         setVerifyNotice(
           data.fromCache
-            ? 'Rapport récupéré depuis le cache récent.'
-            : `Analyse en direct actualisée (${liveReport.sources.length} source(s) vérifiée(s)).`
+            ? 'Données récupérées depuis le cache récent.'
+            : `Effectifs, transferts et résultats 2025/2026 actualisés (${liveReport.sources.length} source(s) vérifiée(s)).`
         );
       }
     } catch {
-      setVerifyError('Erreur réseau lors de la vérification en direct.');
+      setVerifyError('Erreur réseau lors de l’actualisation en direct.');
     } finally {
       setVerifying(false);
     }
@@ -216,12 +286,6 @@ export const MatchDetailView: React.FC<Props> = ({
 
   const homeWindow = match.home[windowKey];
   const awayWindow = match.away[windowKey];
-  const mcChartData = prediction.monteCarlo.goalDistribution.map((d) => ({
-    buts: d.totalGoals,
-    pct: Number((d.probability * 100).toFixed(1)),
-  }));
-
-  const topLabels = [prediction.primaryScore, ...prediction.alternatives].map((s) => s.label);
 
   return (
     <div className="space-y-6">
@@ -233,7 +297,7 @@ export const MatchDetailView: React.FC<Props> = ({
           className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Retour aux matchs</span>
+          <span>Retour aux prédictions</span>
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -248,7 +312,7 @@ export const MatchDetailView: React.FC<Props> = ({
             ) : (
               <Globe className="w-3.5 h-3.5" />
             )}
-            <span>{verifying ? 'Vérification...' : 'Vérifier blessures & forme'}</span>
+            <span>{verifying ? 'Mise à jour 2026...' : 'Actualiser (transferts, blessures & 2026)'}</span>
           </button>
 
           <button
@@ -257,7 +321,7 @@ export const MatchDetailView: React.FC<Props> = ({
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap cursor-pointer"
           >
             <BookmarkCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-            <span>{isSaved ? 'Prédiction sauvegardée' : 'Sauvegarder'}</span>
+            <span>{isSaved ? 'Sauvegardé' : 'Sauvegarder'}</span>
           </button>
         </div>
       </div>
@@ -273,7 +337,7 @@ export const MatchDetailView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Hero Prediction Card with Stadium Backdrop Scrim */}
+      {/* Hero Prediction Card */}
       <section className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-900">
         {!bannerError && (
           <img
@@ -297,46 +361,41 @@ export const MatchDetailView: React.FC<Props> = ({
             </div>
             <div className="text-slate-300">
               {match.dataOrigin === 'live_verified'
-                ? `Vérifié en direct · ${match.lastVerifiedAt}`
-                : 'Base historique calibrée · à vérifier'}
+                ? `Mis à jour en direct · ${match.lastVerifiedAt}`
+                : 'Référence 2025/2026 · cliquez Actualiser pour confirmer'}
             </div>
           </div>
 
           <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
             {/* Home */}
             <div>
-              <p className="text-xs text-slate-300">Domicile · Elo {match.home.elo}</p>
+              <p className="text-xs text-slate-300">Domicile · Coach : {match.home.coach}</p>
               <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold tracking-tight">
                 {match.home.name}
               </h2>
               <p className="mt-1 text-xs text-slate-300">
-                xG attendu :{' '}
+                Buts attendus :{' '}
                 <span className="font-mono font-semibold text-white tabular-nums">
-                  {prediction.lambdaHome.toFixed(2)}
-                </span>{' '}
-                {prediction.lambdaHome !== prediction.baseLambdaHome && (
-                  <span className="text-slate-400 font-mono">
-                    (base {prediction.baseLambdaHome.toFixed(2)})
-                  </span>
-                )}
+                  {prediction.lambdaHome.toFixed(1)}
+                </span>
               </p>
             </div>
 
             {/* Primary Score Center */}
             <div className="lg:text-center border-y lg:border-y-0 lg:border-x border-white/15 py-4 lg:py-0 lg:px-6">
               <p className="text-xs text-emerald-300 font-medium">
-                Score exact principal probable
+                Score exact le plus probable
               </p>
               <div className="mt-1 font-mono text-4xl sm:text-5xl font-semibold tracking-tight tabular-nums">
                 {prediction.primaryScore.label}
               </div>
               <p className="mt-1 font-mono text-xs text-slate-300 tabular-nums">
-                Probabilité calculée : {(prediction.primaryScore.probability * 100).toFixed(1)}%
+                {(prediction.primaryScore.probability * 100).toFixed(1)}% de probabilité
               </p>
               <div className="mt-3 flex flex-wrap lg:justify-center gap-x-4 gap-y-1 text-xs text-slate-200 font-mono tabular-nums">
                 {prediction.alternatives.map((alt, i) => (
                   <span key={alt.label}>
-                    Alt.{i + 1}: <strong>{alt.label}</strong> ({(alt.probability * 100).toFixed(1)}%)
+                    Alt.{i + 1} : <strong>{alt.label}</strong> ({(alt.probability * 100).toFixed(1)}%)
                   </span>
                 ))}
               </div>
@@ -344,20 +403,15 @@ export const MatchDetailView: React.FC<Props> = ({
 
             {/* Away */}
             <div className="lg:text-right">
-              <p className="text-xs text-slate-300">Extérieur · Elo {match.away.elo}</p>
+              <p className="text-xs text-slate-300">Extérieur · Coach : {match.away.coach}</p>
               <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold tracking-tight">
                 {match.away.name}
               </h2>
               <p className="mt-1 text-xs text-slate-300">
-                xG attendu :{' '}
+                Buts attendus :{' '}
                 <span className="font-mono font-semibold text-white tabular-nums">
-                  {prediction.lambdaAway.toFixed(2)}
-                </span>{' '}
-                {prediction.lambdaAway !== prediction.baseLambdaAway && (
-                  <span className="text-slate-400 font-mono">
-                    (base {prediction.baseLambdaAway.toFixed(2)})
-                  </span>
-                )}
+                  {prediction.lambdaAway.toFixed(1)}
+                </span>
               </p>
             </div>
           </div>
@@ -385,18 +439,16 @@ export const MatchDetailView: React.FC<Props> = ({
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
               <span>
-                Indice de confiance calibré :{' '}
-                <strong className="font-mono text-white tabular-nums">{prediction.confidence}/100</strong>{' '}
-                · Complétude des données :{' '}
-                <strong className="font-mono text-white tabular-nums">{prediction.dataCompleteness}%</strong>
+                Indice de confiance :{' '}
+                <strong className="font-mono text-white tabular-nums">{prediction.confidence}/100</strong>
               </span>
-              <span>Aucune probabilité ne constitue une certitude.</span>
+              <span>Aucune prédiction ne constitue une certitude.</span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Coherent Markets Strip: O/U 1.5, 2.5, 3.5 & BTTS */}
+      {/* Prediction Markets: O/U 1.5, 2.5, 3.5 & BTTS */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-200 dark:bg-slate-800">
         {[
           {
@@ -418,7 +470,7 @@ export const MatchDetailView: React.FC<Props> = ({
             tag: 'Plus de 3,5',
           },
           {
-            label: 'Les 2 équipes marquent (BTTS)',
+            label: 'Les 2 équipes marquent',
             primary: `${(prediction.bttsYes * 100).toFixed(1)}%`,
             sub: `Non : ${(prediction.bttsNo * 100).toFixed(1)}%`,
             tag: 'Oui (BTTS)',
@@ -441,12 +493,12 @@ export const MatchDetailView: React.FC<Props> = ({
         ))}
       </section>
 
-      {/* Live Verified Report if present */}
+      {/* Live Verified Report 2025/2026 */}
       {match.liveReport && (
         <section className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-[#121A26] p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-              Rapport vérifié en direct (sources web)
+              Point vérifié en direct (saison 2025/2026)
             </h3>
             <span className="font-mono text-[11px] text-slate-500">
               Vérifié le {new Date(match.liveReport.verifiedAt).toLocaleString('fr-FR')}
@@ -458,16 +510,16 @@ export const MatchDetailView: React.FC<Props> = ({
               <p>{match.liveReport.summary}</p>
             </div>
             <div>
-              <p className="font-semibold text-slate-900 dark:text-white mb-1">Blessures & suspensions</p>
+              <p className="font-semibold text-slate-900 dark:text-white mb-1">Transferts &amp; départs 2025/2026</p>
+              <p>{match.liveReport.transfersSummary || 'Aucun nouveau départ majeur signalé.'}</p>
+            </div>
+            <div>
+              <p className="font-semibold text-slate-900 dark:text-white mb-1">Blessures &amp; suspensions</p>
               <p>{match.liveReport.injuriesSummary}</p>
             </div>
             <div>
-              <p className="font-semibold text-slate-900 dark:text-white mb-1">Forme récente</p>
-              <p>{match.liveReport.formSummary}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-slate-900 dark:text-white mb-1">Tactique & météo</p>
-              <p>{match.liveReport.tacticalSummary} · {match.liveReport.weatherSummary}</p>
+              <p className="font-semibold text-slate-900 dark:text-white mb-1">Forme récente &amp; contexte</p>
+              <p>{match.liveReport.formSummary} {match.liveReport.tacticalSummary}</p>
             </div>
           </div>
           {match.liveReport.sources.length > 0 && (
@@ -481,7 +533,7 @@ export const MatchDetailView: React.FC<Props> = ({
                   className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline"
                 >
                   <ExternalLink className="w-3 h-3" />
-                  <span className="max-w-[200px] truncate">{s.title || s.url}</span>
+                  <span className="max-w-[220px] truncate">{s.title || s.url}</span>
                 </a>
               ))}
             </div>
@@ -489,65 +541,103 @@ export const MatchDetailView: React.FC<Props> = ({
         </section>
       )}
 
-      {/* Heatmap + Monte Carlo Distribution */}
-      <section className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] p-5">
-          <ScoreMatrixHeatmap
-            matrix={prediction.matrix}
-            homeShort={match.home.shortName}
-            awayShort={match.away.shortName}
-            topLabels={topLabels}
-          />
+      {/* Transfers / Departed Players (2025-2026) */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+              <ArrowLeftRight className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+              <span>Effectifs actualisés : départs &amp; recrues (2025–2026)</span>
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Les joueurs partis ou vendus sont exclus des compositions et de la liste des blessés. Cliquez sur Actualiser pour re-vérifier en direct.
+            </p>
+          </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] p-5 flex flex-col">
-          <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
-            <div>
-              <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Simulation Monte-Carlo ({prediction.monteCarlo.iterations.toLocaleString('fr-FR')} scénarios)
-              </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Distribution du nombre total de buts · Moyenne {prediction.monteCarlo.avgTotalGoals.toFixed(2)} buts
-              </p>
-            </div>
-            <div className="font-mono text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-              Mode simulé : <strong>{prediction.monteCarlo.topScoreLabel}</strong> (
-              {(prediction.monteCarlo.topScorePct * 100).toFixed(1)}%)
-            </div>
-          </div>
+        <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {(['home', 'away'] as const).map((side) => {
+            const team = match[side];
+            const departures = team.departures ?? [];
+            const arrivals = team.arrivals ?? [];
+            return (
+              <div key={side} className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                    {team.name}
+                  </h4>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Entraîneur : <strong className="text-slate-700 dark:text-slate-200">{team.coach}</strong>
+                  </span>
+                </div>
 
-          <div className="h-56 w-full flex-1">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={mcChartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.18} vertical={false} />
-                <XAxis dataKey="buts" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} unit="%" />
-                <Tooltip
-                  formatter={(v: unknown) => [`${v}%`, 'Probabilité']}
-                  labelFormatter={(l) => `${l} buts au total`}
-                  contentStyle={{
-                    borderRadius: 8,
-                    fontSize: 12,
-                    border: '1px solid #cbd5e1',
-                  }}
-                />
-                <Bar dataKey="pct" fill="#047857" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+                {departures.length === 0 && arrivals.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Aucun mouvement enregistré — lancez une actualisation en direct pour vérifier le mercato 2025/2026.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 text-xs">
+                    {departures.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-medium text-red-700 dark:text-red-400 flex items-center gap-1 mb-1">
+                          <UserMinus className="w-3.5 h-3.5" />
+                          <span>Départs / vendus / prêtés</span>
+                        </p>
+                        <ul className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
+                          {departures.map((d) => (
+                            <li key={`${d.name}-${d.club}`} className="py-1.5 flex items-center justify-between gap-2">
+                              <span className="font-medium text-slate-900 dark:text-slate-100">
+                                {d.name}
+                              </span>
+                              <span className="text-slate-500 dark:text-slate-400 text-right">
+                                {TRANSFER_TYPE_LABEL[d.type]} → {d.club} ({d.period})
+                                {!d.confirmed ? ' · à confirmer' : ''}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {arrivals.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1 mb-1">
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>Arrivées notables</span>
+                        </p>
+                        <ul className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
+                          {arrivals.map((a) => (
+                            <li key={`${a.name}-${a.club}`} className="py-1.5 flex items-center justify-between gap-2">
+                              <span className="font-medium text-slate-900 dark:text-slate-100">
+                                {a.name}
+                              </span>
+                              <span className="text-slate-500 dark:text-slate-400 text-right">
+                                Depuis {a.club} ({a.period})
+                                {!a.confirmed ? ' · à confirmer' : ''}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
 
-      {/* Player Injuries & Real Impact Analysis (What-If Simulator) */}
+      {/* Player Injuries & Real Impact */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
           <div>
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-              <span>Analyse des joueurs, blessures &amp; impact réel</span>
+              <span>Joueurs absents, blessés &amp; incertains</span>
             </h3>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Décochez un joueur pour simuler son retour et recalculer instantanément les scores probables.
+              Décochez un joueur pour simuler son retour et mettre à jour instantanément le score probable.
             </p>
           </div>
           <button
@@ -635,22 +725,20 @@ export const MatchDetailView: React.FC<Props> = ({
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-6">
           {(['home', 'away'] as const).map((side) => {
             const team = match[side];
-            const impact = prediction.absenceImpact[side];
             return (
               <div key={side}>
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                     {team.name}
                   </h4>
-                  <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400">
-                    Off: -{impact.attackLossXg.toFixed(2)} xG · Déf: +{impact.defensePenaltyXga.toFixed(2)} xGA
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {team.absences.length} absence(s) enregistrée(s)
                   </span>
                 </div>
 
                 {team.absences.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400 py-3 border-t border-slate-100 dark:border-slate-800">
-                    Aucune absence enregistrée à ce stade. Profondeur de banc estimée :{' '}
-                    <span className="font-mono tabular-nums">{team.benchDepthScore}/100</span>.
+                    Aucune absence enregistrée à ce stade.
                   </p>
                 ) : (
                   <ul className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
@@ -691,12 +779,12 @@ export const MatchDetailView: React.FC<Props> = ({
                                 {!player.confirmed && (
                                   <>
                                     <span aria-hidden="true" className="text-slate-300">·</span>
-                                    <span className="text-slate-500 italic">Non confirmé</span>
+                                    <span className="text-slate-500 italic">À confirmer</span>
                                   </>
                                 )}
                               </div>
                               <p className="mt-0.5 text-slate-500 dark:text-slate-400">
-                                {player.reason} · Imp. {player.importanceScore}/100 · Banc {Math.round(player.benchReplacementRatio * 100)}% · Vérif. {player.lastVerified}
+                                {player.reason} · Vérif. {player.lastVerified}
                               </p>
                             </div>
                           </label>
@@ -719,58 +807,12 @@ export const MatchDetailView: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* Model Ensemble Transparency Table */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] p-5">
-        <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white mb-1">
-          Convergence des modèles statistiques
-        </h3>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-          Comparaison transparente entre chaque composante mathématique et l’ensemble final Dixon-Coles.
-        </p>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2 pr-4 font-medium">Modèle</th>
-                <th className="py-2 px-3 text-right font-medium">xG Dom.</th>
-                <th className="py-2 px-3 text-right font-medium">xG Ext.</th>
-                <th className="py-2 px-3 text-right font-medium">{match.home.shortName} (1)</th>
-                <th className="py-2 px-3 text-right font-medium">Nul (N)</th>
-                <th className="py-2 px-3 text-right font-medium">{match.away.shortName} (2)</th>
-                <th className="py-2 pl-3 text-right font-medium">Score mode</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums">
-              {prediction.subModels.map((m, idx) => (
-                <tr
-                  key={m.modelName}
-                  className={
-                    idx === prediction.subModels.length - 1
-                      ? 'bg-emerald-50/60 dark:bg-emerald-950/25 font-semibold text-slate-900 dark:text-white'
-                      : 'text-slate-700 dark:text-slate-300'
-                  }
-                >
-                  <td className="py-2.5 pr-4 font-sans whitespace-nowrap">{m.modelName}</td>
-                  <td className="py-2.5 px-3 text-right">{m.lambdaHome.toFixed(2)}</td>
-                  <td className="py-2.5 px-3 text-right">{m.lambdaAway.toFixed(2)}</td>
-                  <td className="py-2.5 px-3 text-right">{(m.probHome * 100).toFixed(1)}%</td>
-                  <td className="py-2.5 px-3 text-right">{(m.probDraw * 100).toFixed(1)}%</td>
-                  <td className="py-2.5 px-3 text-right">{(m.probAway * 100).toFixed(1)}%</td>
-                  <td className="py-2.5 pl-3 text-right">{m.topScore}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Deep Team Stats Comparison (5 / 10 / 15 matches) + Context & Explanations */}
+      {/* Recent Form (2025/2026) + Clear Explanation */}
       <section className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Statistiques approfondies des équipes
+              Forme récente &amp; résultats (2025–2026)
             </h3>
             <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
               {([
@@ -799,22 +841,19 @@ export const MatchDetailView: React.FC<Props> = ({
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
                   <th className="py-2 text-left font-medium">{match.home.shortName}</th>
-                  <th className="py-2 text-center font-medium">Indicateur (par match)</th>
+                  <th className="py-2 text-center font-medium">Moyenne par match</th>
                   <th className="py-2 text-right font-medium">{match.away.shortName}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums">
                 {[
-                  ['Buts marqués', homeWindow.goalsFor.toFixed(2), awayWindow.goalsFor.toFixed(2)],
-                  ['Buts encaissés', homeWindow.goalsAgainst.toFixed(2), awayWindow.goalsAgainst.toFixed(2)],
-                  ['xG offensif', homeWindow.xgFor.toFixed(2), awayWindow.xgFor.toFixed(2)],
-                  ['xGA défensif', homeWindow.xgAgainst.toFixed(2), awayWindow.xgAgainst.toFixed(2)],
-                  ['Tirs / match', homeWindow.shots.toFixed(1), awayWindow.shots.toFixed(1)],
-                  ['Tirs cadrés', homeWindow.shotsOnTarget.toFixed(1), awayWindow.shotsOnTarget.toFixed(1)],
-                  ['Possession', `${homeWindow.possession.toFixed(1)}%`, `${awayWindow.possession.toFixed(1)}%`],
-                  ['Occasions franches', homeWindow.bigChances.toFixed(1), awayWindow.bigChances.toFixed(1)],
-                  ['Efficacité (Buts/xG)', homeWindow.finishingEfficiency.toFixed(2), awayWindow.finishingEfficiency.toFixed(2)],
+                  ['Bilan (V-N-D)', `${homeWindow.wins}-${homeWindow.draws}-${homeWindow.losses}`, `${awayWindow.wins}-${awayWindow.draws}-${awayWindow.losses}`],
+                  ['Buts marqués', homeWindow.goalsFor.toFixed(1), awayWindow.goalsFor.toFixed(1)],
+                  ['Buts encaissés', homeWindow.goalsAgainst.toFixed(1), awayWindow.goalsAgainst.toFixed(1)],
                   ['Clean sheets', `${homeWindow.cleanSheets}/${homeWindow.matches}`, `${awayWindow.cleanSheets}/${awayWindow.matches}`],
+                  ['Tirs cadrés', homeWindow.shotsOnTarget.toFixed(1), awayWindow.shotsOnTarget.toFixed(1)],
+                  ['Possession', `${homeWindow.possession.toFixed(0)}%`, `${awayWindow.possession.toFixed(0)}%`],
+                  ['Occasions franches', homeWindow.bigChances.toFixed(1), awayWindow.bigChances.toFixed(1)],
                 ].map(([label, hVal, aVal]) => (
                   <tr key={label}>
                     <td className="py-2 text-left font-semibold text-slate-900 dark:text-slate-100">{hVal}</td>
@@ -826,10 +865,38 @@ export const MatchDetailView: React.FC<Props> = ({
             </table>
           </div>
 
+          {((match.home.recentResults?.length ?? 0) > 0 || (match.away.recentResults?.length ?? 0) > 0) && (
+            <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(['home', 'away'] as const).map((side) => {
+                const list = match[side].recentResults ?? [];
+                if (list.length === 0) return null;
+                return (
+                  <div key={side}>
+                    <h4 className="font-display text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                      Derniers résultats vérifiés — {match[side].shortName}
+                    </h4>
+                    <ul className="space-y-1 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                      {list.map((r, i) => (
+                        <li key={`${r.date}-${r.opponent}-${i}`} className="flex items-center justify-between gap-2">
+                          <span className="font-sans truncate">
+                            {r.date} · {r.opponent} ({r.venue})
+                          </span>
+                          <span className="font-semibold text-slate-900 dark:text-white shrink-0">
+                            {r.score} ({r.result})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {match.h2h.lastMeetings.length > 0 && (
             <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800">
               <h4 className="font-display text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                Confrontations directes ({match.h2h.homeWins}V · {match.h2h.draws}N · {match.h2h.awayWins}D)
+                Confrontations directes récentes ({match.h2h.homeWins}V · {match.h2h.draws}N · {match.h2h.awayWins}D)
               </h4>
               <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
                 {match.h2h.lastMeetings.map((m) => (
@@ -842,10 +909,10 @@ export const MatchDetailView: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Explanatory Drivers & Tactical Context */}
+        {/* Clear French Explanation */}
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] p-5">
           <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white mb-2">
-            Explication de la prédiction
+            Pourquoi cette prédiction ?
           </h3>
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 mb-4">
             {prediction.narrativeSummary}
@@ -859,7 +926,7 @@ export const MatchDetailView: React.FC<Props> = ({
                     {item.factor}
                   </span>
                   <span
-                    className={`font-mono tabular-nums text-[11px] font-medium ${
+                    className={`text-[11px] font-medium whitespace-nowrap ${
                       item.impact === 'home'
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : item.impact === 'away'
